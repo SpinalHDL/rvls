@@ -33,6 +33,10 @@ int main(int argc, char **argv){
         printf("Empty file %s\n", config.asciiTraceFile.c_str());
         exit(1);
     }
-    checkFile(f, config);
+    try {
+        checkFile(f, config);
+    } catch(const std::exception &) {
+        return 1;
+    }
 }
 

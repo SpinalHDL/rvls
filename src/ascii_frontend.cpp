@@ -166,30 +166,26 @@ void checkFile(std::ifstream &lines, RvlsConfig &config){
                         throw runtime_error(line);
                     }
                 } else if(str == "new"){
-                    u32 hartId, physWidth, viewId, pmpNum, triggerCount = 0, asidWidth = 0, vmidWidth = 0;
-                    string isa, priv;
-                    f >> hartId >> isa >> priv >> physWidth >> pmpNum;
-                    vector<u32> tail;
-                    u32 tailValue;
-                    while(f >> tailValue) tail.push_back(tailValue);
-                    if(tail.size() == 1) {
-                        viewId = tail[0];
-                    } else if(tail.size() == 2) {
-                        triggerCount = tail[0];
-                        viewId = tail[1];
-                    } else if(tail.size() == 3) {
-                        triggerCount = tail[0];
-                        asidWidth = tail[1];
-                        viewId = tail[2];
-                    } else if(tail.size() == 4) {
-                        triggerCount = tail[0];
-                        asidWidth = tail[1];
-                        vmidWidth = tail[2];
-                        viewId = tail[3];
-                    } else {
+                    u32 hartId;
+                    RvlsCpuConfig cpu;
+                    if(!(f >> hartId >> cpu.isa >> cpu.priv >> cpu.physWidth >> cpu.pmpNum))
                         throw runtime_error(line);
+                    vector<u32> tail;
+                    while(f >> ws && !f.eof()){
+                        u32 value;
+                        if(tail.size() == 5 || f.peek() == '-' || !(f >> value)) throw runtime_error(line);
+                        tail.push_back(value);
                     }
-                    context.rvNew(hartId, isa, priv, physWidth, pmpNum, triggerCount, asidWidth, vmidWidth, viewId, context.spikeLogs);
+                    if(tail.empty()) throw runtime_error(line);
+                    const u32 viewId = tail.back();
+                    tail.pop_back();
+                    size_t i = 0;
+                    // Older traces used RVLS's fixed 4096-byte PMP granularity.
+                    cpu.pmpGranularity = tail.size() == 4 ? tail[i++] : 4096;
+                    if(i < tail.size()) cpu.triggerCount = tail[i++];
+                    if(i < tail.size()) cpu.asidWidth = tail[i++];
+                    if(i < tail.size()) cpu.vmidWidth = tail[i];
+                    context.rvNew(hartId, cpu, viewId, context.spikeLogs);
                 } else {
                     throw runtime_error(line);
                 }
@@ -250,7 +246,7 @@ void checkFile(std::ifstream &lines, RvlsConfig &config){
         printf("- %s\n", e.what());
         context.print();
         context.close();
-        throw e;
+        throw;
     }
     cout << "Model check Success <3" << endl;
     context.close();
