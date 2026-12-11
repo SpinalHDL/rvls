@@ -7,6 +7,7 @@ import spinal.core._
 import spinal.core.sim._
 import spinal.lib._
 import spinal.lib.bus.misc.{AddressMapping, OrMapping, SizeMapping}
+import rvls.jni.RvlsCpuConfig
 
 class TraceIo (var write: Boolean,
                var address: Long,
@@ -38,7 +39,7 @@ trait TraceBackend{
   }
 
   def newCpuMemoryView(viewId : Int, readIds : Long, writeIds : Long)
-  def newCpu(hartId : Int, isa : String, priv : String, physWidth : Int, pmpNum : Int, triggerCount : Int, asidWidth : Int, vmidWidth : Int, memoryViewId : Int) : Unit
+  def newCpu(hartId : Int, config : RvlsCpuConfig, memoryViewId : Int) : Unit
   def loadElf(offset : Long, path : File) : Unit
   def loadBin(offset: Long, path: File): Unit
   def loadBytes(offset: Long, bytes: Array[Byte]): Unit
@@ -74,7 +75,7 @@ trait TraceBackend{
 
 class DummyBackend() extends TraceBackend{
   override def newCpuMemoryView(viewId: Int, readIds: Long, writeIds: Long) = {}
-  override def newCpu(hartId: Int, isa: String, priv: String, physWidth: Int, pmpNum : Int, triggerCount : Int, asidWidth : Int, vmidWidth: Int, memoryViewId: Int) = {}
+  override def newCpu(hartId: Int, config : RvlsCpuConfig, memoryViewId: Int) = {}
   override def loadElf(offset: Long, path: File) = {}
   override def loadBin(offset: Long, path: File) = {}
   override def loadBytes(offset: Long, bytes: Array[Byte]): Unit = {}
@@ -160,8 +161,8 @@ class FileBackend(f : File) extends TraceBackend{
     log(f"memview new $memoryViewId $readIds $writeIds\n")
   }
 
-  override def newCpu(hartId: Int, isa : String, priv : String, physWidth : Int, pmpNum : Int, triggerCount : Int, asidWidth : Int, vmidWidth : Int, memoryViewId : Int) = {
-    log(f"rv new $hartId $isa $priv $physWidth $pmpNum $triggerCount $asidWidth $vmidWidth $memoryViewId\n")
+  override def newCpu(hartId: Int, config : RvlsCpuConfig, memoryViewId : Int) = {
+    log(s"rv new $hartId ${config.isa} ${config.priv} ${config.physWidth} ${config.pmpNum} ${config.pmpGranularity} ${config.triggerCount} ${config.asidWidth} ${config.vmidWidth} $memoryViewId\n")
   }
 
   override def loadExecute(hartId: Int, id : Long, addr : Long, len : Long, data : Array[Byte]) : Unit = {
@@ -211,7 +212,7 @@ class RvlsBackend(workspace : File = new File(".")) extends TraceBackend{
   }
 
   override def newCpuMemoryView(viewId: Int, readIds: Long, writeIds: Long): Unit = Frontend.newCpuMemoryView(handle, viewId, readIds, writeIds)
-  override def newCpu(hartId: Int, isa: String, priv: String, physWidth: Int, pmpNum : Int, triggerCount : Int, asidWidth : Int, vmidWidth : Int, memoryViewId: Int): Unit = Frontend.newCpu(handle, hartId, isa, priv, physWidth, pmpNum, triggerCount, asidWidth, vmidWidth, memoryViewId)
+  override def newCpu(hartId: Int, config: RvlsCpuConfig, memoryViewId: Int): Unit = Frontend.newCpu(handle, hartId, config, memoryViewId)
   override def loadElf(offset: Long, path: File): Unit = Frontend.loadElf(handle, offset, path.getAbsolutePath)
   override def loadBin(offset: Long, path: File): Unit = Frontend.loadBin(handle, offset, path.getAbsolutePath)
   override def loadBytes(offset: Long, bytes: Array[Byte]): Unit = Frontend.loadBytes(handle, offset, bytes)

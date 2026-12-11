@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <string>
 #include <iostream>
+#include <memory>
 #include <queue>
 #include <sstream>
 #include <vector>
@@ -52,11 +53,11 @@ static std::vector<u8> readJniBytes(JNIEnv *env, jbyteArray array, size_t expect
 }
 
 string toString(JNIEnv *env, jstring jstr){
-    const char * chars;
-    chars = env->GetStringUTFChars(jstr, NULL ) ;
-    string str = string(chars);
-    env->ReleaseStringUTFChars(jstr, chars);
-    return str;
+    const char *chars = env->GetStringUTFChars(jstr, nullptr);
+    if(!chars) throw std::bad_alloc();
+    auto release = [&](const char *p){ env->ReleaseStringUTFChars(jstr, p); };
+    std::unique_ptr<const char, decltype(release)> utf(chars, release);
+    return string(utf.get());
 }
 
 JNIEXPORT jlong JNICALL Java_rvls_jni_Frontend_newDisassemble(JNIEnv * env, jobject obj, int xlen){
@@ -111,8 +112,44 @@ rvlsJni(newCpuMemoryView),int viewId, long readIds, long writeIds){
 	c->cpuMemoryViewNew(viewId, readIds, writeIds);
 }
 
-rvlsJni(newCpu),int hartId, jstring isa, jstring priv, int physWidth, int pmpNum, int triggerCount, int asidWidth, int vmidWidth, int memoryViewId){
-	c->rvNew(hartId, toString(env, isa), toString(env, priv), physWidth, pmpNum, triggerCount, asidWidth, vmidWidth, memoryViewId, c->spikeLogs);
+JNIEXPORT void JNICALL Java_rvls_jni_Frontend_newCpu(JNIEnv *env, jclass, jlong handle, jint hartId, jobject config, jint memoryViewId){
+    try {
+        if(!config) throw std::invalid_argument("Null RVLS CPU config");
+        jclass cls = env->FindClass("rvls/jni/RvlsCpuConfig");
+        if(!cls) return;
+        auto field = [&](const char *name, const char *signature){
+            jfieldID id = env->GetFieldID(cls, name, signature);
+            if(!id) throw std::runtime_error(name);
+            return id;
+        };
+        auto readString = [&](const char *name){
+            auto value = static_cast<jstring>(env->GetObjectField(config, field(name, "Ljava/lang/String;")));
+            if(!value) throw std::invalid_argument(string("Missing CPU config field: ") + name);
+            string result = toString(env, value);
+            if(result.empty()) throw std::invalid_argument(string("Empty CPU config field: ") + name);
+            return result;
+        };
+        auto readInt = [&](const char *name) -> u32 {
+            jint value = env->GetIntField(config, field(name, "I"));
+            if(value < 0) throw std::invalid_argument(string("Negative CPU config field: ") + name);
+            return value;
+        };
+        RvlsCpuConfig cpuConfig{
+            .isa = readString("isa"),
+            .priv = readString("priv"),
+            .physWidth = readInt("physWidth"),
+            .pmpNum = readInt("pmpNum"),
+            .pmpGranularity = readInt("pmpGranularity"),
+            .triggerCount = readInt("triggerCount"),
+            .asidWidth = readInt("asidWidth"),
+            .vmidWidth = readInt("vmidWidth"),
+        };
+        c->rvNew(hartId, cpuConfig, memoryViewId, c->spikeLogs);
+    } catch(const std::exception &e) {
+        if(env->ExceptionCheck()) return;
+        auto exception = env->FindClass("java/lang/IllegalArgumentException");
+        if(exception) env->ThrowNew(exception, e.what());
+    }
 }
 
 rvlsJni(loadElf), long offset, jstring path){

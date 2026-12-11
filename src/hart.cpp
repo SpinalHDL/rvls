@@ -9,6 +9,7 @@
 #include "context.hpp"
 #include "disasm.h"
 
+#include <bit>
 #include <format>
 
 static bool isHpmCounterCsr(u32 csr){
@@ -217,33 +218,38 @@ bool RvlsTselectCsr::unlogged_write(const reg_t val) noexcept {
 
 
 
-Hart::Hart(Context& context, u32 hartId, string isa, string priv, u32 physWidth, u32 pmpNum, u32 triggerCount, u32 asidWidth, u32 vmidWidth, CpuMemoryView *memory, FILE *logs): context(context){
+Hart::Hart(Context& context, u32 hartId, const RvlsCpuConfig &config, CpuMemoryView *memory, FILE *logs): context(context){
+    const u32 granularity = config.pmpNum == 0 && config.pmpGranularity == 0 ? 4 : config.pmpGranularity;
+    if(granularity < 4 || !std::has_single_bit(granularity))
+        throw std::invalid_argument("PMP granularity must be a power of two and at least 4 bytes");
+    if(config.pmpNum > state_t::max_pmp)
+        throw std::invalid_argument("PMP entry count exceeds Spike's maximum");
     this->memory = memory;
     this->hartId = hartId;
-    this->physWidth = physWidth;
-    this->isaStorage = isa;
-    this->privStorage = priv;
+    this->physWidth = config.physWidth;
+    this->isaStorage = config.isa;
+    this->privStorage = config.priv;
     sif = new SpikeIf(memory, hartId);
     sif->cfg.isa = this->isaStorage.c_str();
     sif->cfg.priv = this->privStorage.c_str();
-    sif->cfg.pmpregions = pmpNum;
-    sif->cfg.pmpgranularity = 1 << 12;
-    sif->cfg.trigger_count = triggerCount;
+    sif->cfg.pmpregions = config.pmpNum;
+    sif->cfg.pmpgranularity = granularity;
+    sif->cfg.trigger_count = config.triggerCount;
     sif->cfg.hartids = vector<size_t>({hartId});
     sif->cfg.explicit_hartids = true;
     spikeSink.open("/dev/null", std::ofstream::binary);
     proc = new processor_t(this->isaStorage.c_str(), this->privStorage.c_str(), &sif->cfg, sif, hartId, false, logs, spikeSink);
     sif->harts[hartId] = proc;
     auto xlen = proc->get_xlen();
-    proc->set_impl(IMPL_MMU_ASID, asidWidth != 0);
-    proc->set_impl(IMPL_MMU_VMID, vmidWidth != 0);
+    proc->set_impl(IMPL_MMU_ASID, config.asidWidth != 0);
+    proc->set_impl(IMPL_MMU_VMID, config.vmidWidth != 0);
     proc->set_max_vaddr_bits(xlen == 32 ? 32 : 39);
     proc->reset();
     proc->enable_commit_log_state();
     proc->paddr_bits_sim = physWidth;
-    proc->set_pmp_num(pmpNum);
+    proc->set_pmp_num(config.pmpNum);
     state = proc->get_state();
-    if(pmpNum > 0) {
+    if(config.pmpNum > 0) {
         backdoorWriteCsr(CSR_PMPADDR0, ~reg_t(0));
         backdoorWriteCsr(CSR_PMPCFG0, PMP_R | PMP_W | PMP_X | PMP_NAPOT);
     }
@@ -252,10 +258,10 @@ Hart::Hart(Context& context, u32 hartId, string isa, string priv, u32 physWidth,
     state->csrmap[CSR_CYCLE] = std::make_shared<counter_proxy_csr_t>(proc, CSR_CYCLE, state->csrmap[CSR_MCYCLE]);
     state->csrmap[CSR_CYCLEH] = std::make_shared<counter_proxy_csr_t>(proc, CSR_CYCLEH, state->csrmap[CSR_MCYCLEH]);
     backdoorWriteCsr(CSR_MCOUNTEREN, MCOUNTEREN_TIME);
-    if(triggerCount == 0) {
+    if(config.triggerCount == 0) {
         state->csrmap[CSR_TINFO] = std::make_shared<inaccessible_csr_t>(proc, CSR_TINFO);
     } else {
-        state->tselect = std::make_shared<RvlsTselectCsr>(proc, CSR_TSELECT, triggerCount);
+        state->tselect = std::make_shared<RvlsTselectCsr>(proc, CSR_TSELECT, config.triggerCount);
         state->csrmap[CSR_TSELECT] = state->tselect;
         // VexiiRiscv currently exposes only debug trigger type 2 (mcontrol).
         state->csrmap[CSR_TINFO] = std::make_shared<const_csr_t>(proc, CSR_TINFO, reg_t(1) << 2);
