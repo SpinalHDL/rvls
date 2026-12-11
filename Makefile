@@ -17,7 +17,7 @@ LDFLAGS += -L/usr/lib/x86_64-linux-gnu
 LIBRARIES += -lpthread -ldl -lboost_regex -lpthread  -lboost_regex
 
 INCLUDE += -I$(realpath ${SPIKE}/riscv)
-INCLUDE += -I$(realpath ${SPIKE}/fesvr)
+INCLUDE += -iquote$(realpath ${SPIKE}/fesvr)
 INCLUDE += -I$(realpath ${SPIKE}/softfloat)
 INCLUDE += -I$(realpath ${SPIKE_BUILD})
 
